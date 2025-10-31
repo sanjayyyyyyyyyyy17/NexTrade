@@ -1,0 +1,103 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+import matplotlib.pyplot as plt
+
+# -----------------------------------------------------------
+# Function to get correct ticker
+# -----------------------------------------------------------
+def get_ticker(user_input):
+    """Tries to fetch NSE, BSE, and global tickers automatically."""
+    possible_symbols = [
+        user_input.upper(),
+        user_input.upper() + ".NS",  # NSE
+        user_input.upper() + ".BO",  # BSE
+    ]
+
+    for symbol in possible_symbols:
+        try:
+            data = yf.download(symbol, period="1mo", interval="1d", progress=False)
+            if not data.empty:
+                return symbol
+        except Exception:
+            continue
+    return None
+
+# -----------------------------------------------------------
+# Main Streamlit app
+# -----------------------------------------------------------
+st.set_page_config(page_title="Stock Predictor", layout="centered")
+
+st.title("📈 Stock Price Direction Predictor")
+st.write("Enter a company name or symbol to predict if tomorrow's closing price will go **up** or **down**.")
+
+user_input = st.text_input("Enter Stock Symbol or Company Name (e.g. YESBANK, INFY, TCS, TSLA):")
+
+if st.button("Predict"):
+    if not user_input:
+        st.warning("Please enter a stock name or symbol.")
+    else:
+        st.info(f"Searching for valid ticker for **{user_input}** ...")
+        ticker_used = get_ticker(user_input)
+
+        if ticker_used is None:
+            st.error(f"❌ No valid data found for '{user_input}'. Try a valid listed company.")
+        else:
+            st.success(f"✅ Found data for **{ticker_used}**")
+            st.write("Fetching last 6 months of data...")
+
+            # Download historical data
+            data = yf.download(ticker_used, period="6mo", interval="1d", progress=False)
+
+            if data.empty:
+                st.error("❌ Could not retrieve data. Try again later or with another symbol.")
+            else:
+                # Feature engineering
+                data["MA5"] = data["Close"].rolling(5).mean()
+                data["MA20"] = data["Close"].rolling(20).mean()
+                data["Return"] = data["Close"].pct_change()
+                data["Target"] = np.where(data["Close"].shift(-1) > data["Close"], 1, 0)
+                data = data.dropna()
+
+                # Model training
+                X = data[["MA5", "MA20", "Return"]]
+                y = data["Target"]
+
+                X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, shuffle=False)
+
+                model = RandomForestClassifier(n_estimators=100, random_state=42)
+                model.fit(X_train, y_train)
+                accuracy = model.score(X_test, y_test)
+
+                # Prediction
+                latest_data = X.tail(1)
+                prediction = model.predict(latest_data)[0]
+                direction = "UP 📈" if prediction == 1 else "DOWN 📉"
+
+                # Display results
+                st.subheader("📊 Model Performance")
+                st.write(f"**Accuracy:** {accuracy:.2f}")
+
+                st.subheader("🎯 Prediction")
+                st.write(f"Tomorrow’s predicted direction for **{ticker_used}**: **{direction}**")
+
+                # -----------------------------------------------------------
+                # Plot graph
+                # -----------------------------------------------------------
+                st.subheader("📉 Recent Price Trend")
+                fig, ax = plt.subplots(figsize=(10, 4))
+                ax.plot(data.index, data["Close"], label="Closing Price", color="blue")
+                ax.plot(data.index, data["MA5"], label="MA5", color="orange", linestyle="--")
+                ax.plot(data.index, data["MA20"], label="MA20", color="green", linestyle="--")
+                ax.set_xlabel("Date")
+                ax.set_ylabel("Price (INR)")
+                ax.legend()
+                ax.grid(True)
+                st.pyplot(fig)
+
+                # Optional interactive chart
+                with st.expander("See Interactive Chart"):
+                    st.line_chart(data[["Close", "MA5", "MA20"]])
